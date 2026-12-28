@@ -11,16 +11,16 @@
 images:
   - name: ubuntu
     dockerfile: Dockerfile-ubuntu
-    base_image: ubuntu:22.04
+    base_image: ubuntu:26.04
     tags:
       - "{version}"
       - "{version}-ubuntu"
-      - "{version}-ubuntu22"
-      - "{version}-ubuntu22.04"
+      - "{version}-ubuntu26"
+      - "{version}-ubuntu26.04"
       - "{minor}"
       - "{minor}-ubuntu"
-      - "{minor}-ubuntu22"
-      - "{minor}-ubuntu22.04"
+      - "{minor}-ubuntu26"
+      - "{minor}-ubuntu26.04"
     latest_tags:
       - "latest"
   - name: debian
@@ -56,6 +56,7 @@ images:
 #         originalFiles:
 #           - "idsvr/lib/identityserver.cat-11.5.1-7f29db724f_obf.jar"
 versions:
+  - version: "12.0.0"
   - version: "11.7.0"
   - version: "11.6.5"
   - version: "11.5.5"
@@ -64,11 +65,3 @@ versions:
   - version: "11.2.8"
   - version: "11.1.8"
   - version: "11.0.10"
-  - version: "10.7.12"
-  - version: "10.6.10"
-  - version: "10.5.9"
-  - version: "10.4.11"
-  - version: "10.3.9"
-  - version: "10.2.10"
-  - version: "10.1.9"
-  - version: "10.0.11"
