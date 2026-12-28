@@ -28,6 +28,10 @@ if [[ -n "$CURRENT" ]]; then
     echo "versions.yaml already has the newer version $CURRENT" >&2
     exit 1
   fi
+  if [[ "$CURRENT" == "${VERSION%%-*}" ]]; then
+    echo "versions.yaml already has the stable release $CURRENT, not replacing it with the pre-release $VERSION" >&2
+    exit 1
+  fi
   # Hotfixes belong to the patch that is replaced, so they are dropped with it
   yq -i '(.versions[] | select(.version == strenv(CURRENT))) |= {"version": (strenv(VERSION) | . style="double")}' "$VERSIONS_FILE"
   echo "Replaced $CURRENT with $VERSION in versions.yaml"

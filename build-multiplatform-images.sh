@@ -6,8 +6,8 @@ D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 IMAGE_BASE="curity.azurecr.io/curity/idsvr"
 DOCKER_CONTEXT="$D"
 VERSIONS_FILE="$D/versions.yaml"
-# Highest stable version, pre-releases never get the latest tags
-LATEST_VERSION=$(yq -r '.versions[].version' "$VERSIONS_FILE" | { grep -vEi 'preview|beta|alpha|rc' || true; } | sort -V | tail -n 1)
+# Highest stable version. Anything with a suffix, e.g. 12.0.0-preview, is a pre-release and never gets the latest tags
+LATEST_VERSION=$(yq -r '.versions[].version' "$VERSIONS_FILE" | { grep -v -e '-' || true; } | sort -V | tail -n 1)
 FORCE_BUILD=${FORCE_DISTRO:-none}
 UNPACKED=
 
