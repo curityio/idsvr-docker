@@ -4,52 +4,78 @@ set -e
 
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 IMAGE_BASE="curity.azurecr.io/curity/idsvr"
-DOCKER_CONTEXT="$D/$VERSION"
-LATEST_VERSION=$(find -- * -name "*.[0-9].[0-9]" -maxdepth 0 -type d | sort -rh | head -n 1)
+DOCKER_CONTEXT="$D"
+VERSIONS_FILE="$D/versions.yaml"
+# Highest stable version, pre-releases never get the latest tags
+LATEST_VERSION=$(yq -r '.versions[].version' "$VERSIONS_FILE" | { grep -vEi 'preview|beta|alpha|rc' || true; } | sort -V | tail -n 1)
 FORCE_BUILD=${FORCE_DISTRO:-none}
+UNPACKED=
+
+# Prints the layers of a published image for one architecture, or nothing if it is not published.
+# Reads only metadata from the registry. Pulling both architectures and using docker inspect is not reliable,
+# it can return the architecture of the host instead of the one that was pulled last.
+published_layers() {
+  jq -r --arg platform "linux/$2" 'to_entries[] | select(.key | startswith($platform)) | .value.rootfs.diff_ids[]' <<<"$1"
+}
 
 build_multiplatform_image() {
   DOCKERFILE=$1
   X86_LAYER_ID=$2
   ARM_LAYER_ID=$3
 
-  docker pull "$4" --platform linux/amd64 || true
-  X86_IMAGE_INSPECT=$(docker inspect "$4" || true)
+  PUBLISHED_IMAGE=$(docker buildx imagetools inspect "$4" --format '{{json .Image}}' || true)
+  X86_LAYERS=$(published_layers "$PUBLISHED_IMAGE" amd64 || true)
+  ARM_LAYERS=$(published_layers "$PUBLISHED_IMAGE" arm64 || true)
 
-  docker pull "$4" --platform linux/arm64 || true
-  ARM_IMAGE_INSPECT=$(docker inspect "$4" || true)
+  if [[ -z "$X86_LAYER_ID" ]] || [[ $X86_LAYERS != *$X86_LAYER_ID* ]] ||
+     [[ -z "$ARM_LAYER_ID" ]] || [[ $ARM_LAYERS != *$ARM_LAYER_ID* ]] ||
+     [[ $(basename "$DOCKERFILE") == *$FORCE_BUILD* ]] || [[ $FORCE_UPDATE_VERSION == *$VERSION* ]]; then
 
-
-  if [[ $X86_IMAGE_INSPECT != *$X86_LAYER_ID* ]] || [[ $ARM_IMAGE_INSPECT != *$ARM_LAYER_ID* ]] ||
-     [[ $DOCKERFILE == *$FORCE_BUILD* ]] || [[ $FORCE_UPDATE_VERSION == *$VERSION* ]]; then
-
+    UNPACKED=1
     TARGET_ARCH=-amd64 ARTIFACT=linux "$D"/download-release.sh
     TARGET_ARCH=-arm64 ARTIFACT=linux-arm "$D"/download-release.sh
 
-    for TAG in "${@:4}"
-    do
-        if [[ -n "${PUSH_IMAGES}" ]]; then PUSH="--push"; else PUSH=""; fi
-        echo "Running docker buildx for tag: ${TAG} with parameters --platform linux/amd64,linux/arm64 ${PUSH}"
-        docker buildx build --platform linux/amd64,linux/arm64 ${PUSH} -t "${TAG}" -f "${DOCKERFILE}" "${DOCKER_CONTEXT}"
-    done
+    TAG_ARGS=()
+    for TAG in "${@:4}"; do TAG_ARGS+=(-t "$TAG"); done
+
+    if [[ -n "${PUSH_IMAGES}" ]]; then PUSH="--push"; else PUSH=""; fi
+    echo "Running docker buildx for tags: ${*:4} with parameters --platform linux/amd64,linux/arm64 ${PUSH}"
+    docker buildx build --platform linux/amd64,linux/arm64 ${PUSH} --build-arg VERSION="${VERSION}" "${TAG_ARGS[@]}" -f "${DOCKERFILE}" "${DOCKER_CONTEXT}"
     else
       echo "$4 is based on the latest base image, skip building"
   fi
 }
 
-if [[ "$VERSION" == "$LATEST_VERSION" ]]; then LATEST_TAG="${IMAGE_BASE}:latest"; else LATEST_TAG=""; fi
+MINOR_VERSION=$(cut -d. -f1,2 <<<"$VERSION")
 
-BRANCH_VERSION=${VERSION%.*}
-MAJOR_VERSION=${BRANCH_VERSION%.*}
+IMAGES=$(yq -o=json -I=0 '.images' "$VERSIONS_FILE")
+IMAGE_COUNT=$(jq 'length' <<<"$IMAGES")
 
+for ((i=0; i<IMAGE_COUNT; i++)); do
+  IMAGE=$(jq -c ".[$i]" <<<"$IMAGES")
+  NAME=$(jq -r '.name' <<<"$IMAGE")
+  DOCKERFILE_NAME=$(jq -r '.dockerfile' <<<"$IMAGE")
 
-EXTRA_TAGS_UBUNTU="${IMAGE_BASE}:${BRANCH_VERSION}-ubuntu ${IMAGE_BASE}:${BRANCH_VERSION} ${IMAGE_BASE}:${BRANCH_VERSION}-ubuntu22 ${IMAGE_BASE}:${BRANCH_VERSION}-ubuntu22.04"
-build_multiplatform_image "${VERSION}/ubuntu/Dockerfile" "$UBUNTU_X86_LAST_LAYER_ID" "$UBUNTU_ARM_LAST_LAYER_ID" "${IMAGE_BASE}:${VERSION}-ubuntu22.04" "${IMAGE_BASE}:${VERSION}-ubuntu" "${IMAGE_BASE}:${VERSION}-ubuntu22" "${IMAGE_BASE}:${VERSION}" $LATEST_TAG $EXTRA_TAGS_UBUNTU
+  TAG_PATTERNS=$(jq -r '.tags[]' <<<"$IMAGE")
+  if [[ "$VERSION" == "$LATEST_VERSION" ]]; then
+    TAG_PATTERNS="$TAG_PATTERNS $(jq -r '.latest_tags // [] | .[]' <<<"$IMAGE")"
+  fi
 
-EXTRA_TAGS_BOOKWORM="${IMAGE_BASE}:${BRANCH_VERSION}-debian ${IMAGE_BASE}:${BRANCH_VERSION}-bookworm"
-build_multiplatform_image "${VERSION}/debian/Dockerfile" "$BOOKWORM_X86_LAST_LAYER_ID" "$BOOKWORM_ARM_LAST_LAYER_ID" "${IMAGE_BASE}:${VERSION}-bookworm" ${IMAGE_BASE}:${VERSION}-debian $EXTRA_TAGS_BOOKWORM
+  TAGS=()
+  for TAG_PATTERN in $TAG_PATTERNS; do
+    TAGS+=("${IMAGE_BASE}:$(sed -e "s/{version}/$VERSION/g" -e "s/{minor}/$MINOR_VERSION/g" <<<"$TAG_PATTERN")")
+  done
 
-EXTRA_TAGS_BOOKWORM_SLIM="${IMAGE_BASE}:${BRANCH_VERSION}-bookworm-slim ${IMAGE_BASE}:${BRANCH_VERSION}-slim ${IMAGE_BASE}:${BRANCH_VERSION}-debian-slim"
-build_multiplatform_image "${VERSION}/debian-slim/Dockerfile" "$BOOKWORM_SLIM_X86_LAST_LAYER_ID" "$BOOKWORM_SLIM_ARM_LAST_LAYER_ID" "${IMAGE_BASE}:${VERSION}-bookworm-slim" "${IMAGE_BASE}:${VERSION}-slim" "${IMAGE_BASE}:${VERSION}-debian-slim" $EXTRA_TAGS_BOOKWORM_SLIM
+  # Exported by update-multiplatform-images.sh, e.g. DEBIAN_SLIM_X86_LAST_LAYER_ID
+  VAR_PREFIX=$(tr 'a-z-' 'A-Z_' <<<"$NAME")
+  X86_VAR="${VAR_PREFIX}_X86_LAST_LAYER_ID"
+  ARM_VAR="${VAR_PREFIX}_ARM_LAST_LAYER_ID"
 
-build_multiplatform_image "${VERSION}/amazonlinux/Dockerfile" "$AMAZONLINUX_X86_LAST_LAYER_ID" "$AMAZONLINUX_ARM_LAST_LAYER_ID" "${IMAGE_BASE}:${VERSION}-amazonlinux" "${IMAGE_BASE}:${BRANCH_VERSION}-amazonlinux"
+  build_multiplatform_image "$D/$DOCKERFILE_NAME" "${!X86_VAR}" "${!ARM_VAR}" "${TAGS[@]}"
+done
+
+# All images of this version are built, free up the space before the next version.
+# The downloaded archives are kept, download-release.sh reuses them if their hash still matches.
+if [[ -n "$UNPACKED" ]]; then
+  rm -rf "$D/idsvr-$VERSION-amd64" "$D/idsvr-$VERSION-arm64"
+fi

@@ -1,20 +1,37 @@
 #!/bin/bash
 
-if [ ! -d "${VERSION}" ]; then
-  mkdir -p "${VERSION}/ubuntu"
-  mkdir -p "${VERSION}/centos"
-  mkdir -p "${VERSION}/rhel"  
-  mkdir -p "${VERSION}/debian"
-  mkdir -p "${VERSION}/debian-slim"
-  mkdir -p "${VERSION}/amazonlinux"
+# Adds VERSION to versions.yaml, replacing the previous patch of the same minor version
 
-  cp first-run "${VERSION}/first-run"
-  cp .dockerignore "${VERSION}/.dockerignore"
+set -e
 
-  sed -e "s/{{VERSION}}/${VERSION}/g" Dockerfile-ubuntu.template > "${VERSION}/ubuntu/Dockerfile"
-  sed -e "s/{{VERSION}}/${VERSION}/g" Dockerfile-centos.template > "${VERSION}/centos/Dockerfile"
-  sed -e "s/{{VERSION}}/${VERSION}/g" Dockerfile-rhel.template > "${VERSION}/rhel/Dockerfile"  
-  sed -e "s/{{VERSION}}/${VERSION}/g" Dockerfile-debian.template > "${VERSION}/debian/Dockerfile"
-  sed -e "s/{{VERSION}}/${VERSION}/g" Dockerfile-debian-slim.template > "${VERSION}/debian-slim/Dockerfile"
-  sed -e "s/{{VERSION}}/${VERSION}/g" Dockerfile-amazonlinux.template > "${VERSION}/amazonlinux/Dockerfile"
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VERSIONS_FILE="$D/versions.yaml"
+export VERSION
+
+[[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] && echo "VERSION must be set, e.g. VERSION=11.7.0" >&2 && exit 1
+command -v yq >/dev/null || { echo "yq not found in PATH" >&2; exit 1; }
+
+LISTED=$(yq -r '.versions[].version' "$VERSIONS_FILE")
+if grep -qxF -- "$VERSION" <<<"$LISTED"; then
+  echo "$VERSION is already in versions.yaml"
+  exit 0
+fi
+
+MINOR=$(cut -d. -f1,2 <<<"$VERSION")
+CURRENT=$(grep "^${MINOR//./\\.}\." <<<"$LISTED" || true)
+export CURRENT
+
+if [[ -n "$CURRENT" ]]; then
+  # Compare without the pre-release suffix, so that 12.0.0 can replace 12.0.0-preview
+  NEWEST=$(printf '%s\n' "${CURRENT%%-*}" "${VERSION%%-*}" | sort -V | tail -n 1)
+  if [[ "$NEWEST" != "${VERSION%%-*}" ]]; then
+    echo "versions.yaml already has the newer version $CURRENT" >&2
+    exit 1
+  fi
+  # Hotfixes belong to the patch that is replaced, so they are dropped with it
+  yq -i '(.versions[] | select(.version == strenv(CURRENT))) |= {"version": (strenv(VERSION) | . style="double")}' "$VERSIONS_FILE"
+  echo "Replaced $CURRENT with $VERSION in versions.yaml"
+else
+  yq -i '.versions = [{"version": (strenv(VERSION) | . style="double")}] + .versions' "$VERSIONS_FILE"
+  echo "Added $VERSION to versions.yaml"
 fi
