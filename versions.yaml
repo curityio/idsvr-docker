@@ -25,22 +25,22 @@ images:
       - "latest"
   - name: debian
     dockerfile: Dockerfile-debian
-    base_image: debian:bookworm
+    base_image: debian:trixie
     tags:
       - "{version}-debian"
-      - "{version}-bookworm"
+      - "{version}-trixie"
       - "{minor}-debian"
-      - "{minor}-bookworm"
+      - "{minor}-trixie"
   - name: debian-slim
     dockerfile: Dockerfile-debian-slim
-    base_image: debian:bookworm-slim
+    base_image: debian:trixie-slim
     tags:
       - "{version}-slim"
       - "{version}-debian-slim"
-      - "{version}-bookworm-slim"
+      - "{version}-trixie-slim"
       - "{minor}-slim"
       - "{minor}-debian-slim"
-      - "{minor}-bookworm-slim"
+      - "{minor}-trixie-slim"
   - name: amazonlinux
     dockerfile: Dockerfile-amazonlinux
     base_image: amazonlinux:2023

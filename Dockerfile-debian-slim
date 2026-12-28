@@ -9,7 +9,7 @@
 # For further information, please contact Curity AB.
 #
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 LABEL maintainer="Curity AB <info@curity.se>"
 
