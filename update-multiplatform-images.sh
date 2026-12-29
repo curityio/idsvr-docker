@@ -3,46 +3,38 @@
 set -e
 
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-IMAGE_BASE="curity.azurecr.io/curity/idsvr"
+VERSIONS_FILE="$D/versions.yaml"
 
 [[ -z "${CLIENT_ID}" ]] && echo "CLIENT_ID not set" >&2 && exit 1;
 [[ -z "${CLIENT_SECRET}" ]] && echo "CLIENT_SECRET not set" >&2 && exit 1;
 
-UBUNTU_22=ubuntu:22.04
-BOOKWORM=debian:bookworm
-BOOKWORM_SLIM=debian:bookworm-slim
-AMAZONLINUX=amazonlinux:2023
+for cmd in yq jq docker; do
+  command -v "$cmd" >/dev/null || { echo "$cmd not found in PATH" >&2; exit 1; }
+done
 
-# Pull x86 base images once to avoid pull limit in dockerhub
-docker pull "$UBUNTU_22" --platform linux/amd64
-docker pull "$BOOKWORM" --platform linux/amd64
-docker pull "$BOOKWORM_SLIM" --platform linux/amd64
-docker pull "$AMAZONLINUX" --platform linux/amd64
+VERSIONS=$(yq -r '.versions[].version' "$VERSIONS_FILE" | sort -Vr)
+[[ -z "$VERSIONS" ]] && echo "No versions found in $VERSIONS_FILE" >&2 && exit 1
 
-UBUNTU_X86_LAST_LAYER_ID=$(docker inspect "${UBUNTU_22}" | jq ".[0].RootFS.Layers[-1]"); export UBUNTU_X86_LAST_LAYER_ID
-BOOKWORM_X86_LAST_LAYER_ID=$(docker inspect "${BOOKWORM}" | jq ".[0].RootFS.Layers[-1]"); export BOOKWORM_X86_LAST_LAYER_ID
-BOOKWORM_SLIM_X86_LAST_LAYER_ID=$(docker inspect "${BOOKWORM_SLIM}" | jq ".[0].RootFS.Layers[-1]"); export BOOKWORM_SLIM_X86_LAST_LAYER_ID
-AMAZONLINUX_X86_LAST_LAYER_ID=$(docker inspect "${AMAZONLINUX}" | jq ".[0].RootFS.Layers[-1]"); export AMAZONLINUX_X86_LAST_LAYER_ID
+# Two patches of the same minor would overwrite each other's minor tags
+DUPLICATE_MINORS=$(cut -d. -f1,2 <<<"$VERSIONS" | uniq -d)
+[[ -n "$DUPLICATE_MINORS" ]] && echo "Keep only the latest patch in $VERSIONS_FILE for:" $DUPLICATE_MINORS >&2 && exit 1
 
-# Pull ARM base images once to avoid pull limit in dockerhub
-docker pull "$UBUNTU_22" --platform linux/arm64
-docker pull "$BOOKWORM" --platform linux/arm64
-docker pull "$BOOKWORM_SLIM" --platform linux/arm64
-docker pull "$AMAZONLINUX" --platform linux/arm64
-
-UBUNTU_ARM_LAST_LAYER_ID=$(docker inspect "${UBUNTU_22}" | jq ".[0].RootFS.Layers[-1]"); export UBUNTU_ARM_LAST_LAYER_ID
-BOOKWORM_ARM_LAST_LAYER_ID=$(docker inspect "${BOOKWORM}" | jq ".[0].RootFS.Layers[-1]"); export BOOKWORM_ARM_LAST_LAYER_ID
-BOOKWORM_SLIM_ARM_LAST_LAYER_ID=$(docker inspect "${BOOKWORM_SLIM}" | jq ".[0].RootFS.Layers[-1]"); export BOOKWORM_SLIM_ARM_LAST_LAYER_ID
-AMAZONLINUX_ARM_LAST_LAYER_ID=$(docker inspect "${AMAZONLINUX}" | jq ".[0].RootFS.Layers[-1]"); export AMAZONLINUX_ARM_LAST_LAYER_ID
+# Export the last layer of each base image, e.g. UBUNTU_X86_LAST_LAYER_ID and UBUNTU_ARM_LAST_LAYER_ID.
+# Only metadata is read from the registry, nothing is pulled. jq -e fails the job if a layer is missing.
+BASE_IMAGES=$(yq -r '.images[] | .name + " " + .base_image' "$VERSIONS_FILE")
+while read -r NAME BASE_IMAGE; do
+  INSPECT=$(docker buildx imagetools inspect "$BASE_IMAGE" --format '{{json .Image}}' </dev/null)
+  for PLATFORM in X86:linux/amd64 ARM:linux/arm64; do
+    LAYER_ID=$(jq -er --arg platform "${PLATFORM#*:}" '[to_entries[] | select(.key | startswith($platform))][0].value.rootfs.diff_ids[-1]' <<<"$INSPECT")
+    export "$(tr 'a-z-' 'A-Z_' <<<"$NAME")_${PLATFORM%%:*}_LAST_LAYER_ID=$LAYER_ID"
+  done
+done <<<"$BASE_IMAGES"
 
 docker buildx create --use
 docker buildx inspect --bootstrap
-while IFS= read -r VERSION
-do
+for VERSION in $VERSIONS; do
   VERSION=${VERSION} "$D"/build-multiplatform-images.sh
-  # Remove curity images for this version to free up space
-  docker images --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep '^curity\.azurecr\.io/curity' | awk '{print $2}' | xargs -r docker rmi
-done < <(find -- * -name "*.[0-9].[0-9]*" -type d -maxdepth 0 | sort -Vr)
+done
 
 # Delete stopped containers and images
 docker buildx stop && docker buildx rm

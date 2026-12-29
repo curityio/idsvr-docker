@@ -4,7 +4,8 @@ set -e
 
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SUFFIX="${TARGET_ARCH:-}"
-UNPACK_DIR="$D/$VERSION/idsvr-$VERSION$SUFFIX"
+VERSIONS_FILE="$D/versions.yaml"
+UNPACK_DIR="$D/idsvr-$VERSION$SUFFIX"
 [[ -z "${CLIENT_ID}" ]] && echo "CLIENT_ID not set" >&2 && exit 1;
 [[ -z "${CLIENT_SECRET}" ]] && echo "CLIENT_SECRET not set" >&2 && exit 1
 
@@ -51,21 +52,19 @@ fi
 mkdir -p "$UNPACK_DIR"
 tar -xzf "${RELEASE_FILENAME}" -C "$UNPACK_DIR" --strip-components 1
 
-if jq -e -r '."'$VERSION'"' hotfixes.json > /dev/null 2>&1; then
-  # Iterate over all hotfixes for $VERSION (array)
-  HOTFIX_COUNT=$(jq -r '."'$VERSION'" | length' hotfixes.json)
-  for ((i=0; i<$HOTFIX_COUNT; i++)); do
-    HOTFIX_PATH=$(jq -r '."'$VERSION'"['$i'].hotfix_path' hotfixes.json)
+HOTFIXES=$(VERSION="$VERSION" yq -o=json -I=0 '[.versions[] | select(.version == strenv(VERSION)) | .hotfixes // [] | .[]]' "$VERSIONS_FILE")
+HOTFIX_COUNT=$(jq 'length' <<<"$HOTFIXES")
+for ((i=0; i<HOTFIX_COUNT; i++)); do
+  HOTFIX_PATH=$(jq -r ".[$i].path" <<<"$HOTFIXES")
 
-    curl -f -s -S -H "Authorization: Bearer ${ACCESS_TOKEN}" "${RELEASE_API}/${VERSION}/${HOTFIX_PATH}/file" > "${HOTFIX_PATH}-${VERSION}.tgz"
+  curl -f -s -S -H "Authorization: Bearer ${ACCESS_TOKEN}" "${RELEASE_API}/${VERSION}/${HOTFIX_PATH}/file" > "${HOTFIX_PATH}-${VERSION}.tgz"
 
-    for original_file in $(jq -r '."'$VERSION'"['$i'].original_files[]' hotfixes.json); do
-      rm -f "${UNPACK_DIR}/${original_file}"
-    done
-
-    tar -xzf "${HOTFIX_PATH}-${VERSION}.tgz" --exclude='*.md' -C "$UNPACK_DIR"
+  for original_file in $(jq -r ".[$i].originalFiles // [] | .[]" <<<"$HOTFIXES"); do
+    rm -f "${UNPACK_DIR}/${original_file}"
   done
-fi
+
+  tar -xzf "${HOTFIX_PATH}-${VERSION}.tgz" --exclude='*.md' -C "$UNPACK_DIR"
+done
 
 find "$UNPACK_DIR"/idsvr -type f -exec chmod a-w {} \;
 chmod -R o-rwx "$UNPACK_DIR"/idsvr

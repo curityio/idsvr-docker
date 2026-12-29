@@ -1,0 +1,74 @@
+# Images built for every version listed under "versions".
+#
+# Placeholders in tags:
+#   {version}  full version,  e.g. 11.7.0
+#   {minor}    major.minor,   e.g. 11.7
+#
+# base_image must match the final FROM in the dockerfile. The daily job compares
+# it with the published image to decide if a rebuild is needed.
+#
+# latest_tags are added only for the highest stable version in the list.
+images:
+  - name: ubuntu
+    dockerfile: Dockerfile-ubuntu
+    base_image: ubuntu:22.04
+    tags:
+      - "{version}"
+      - "{version}-ubuntu"
+      - "{version}-ubuntu22"
+      - "{version}-ubuntu22.04"
+      - "{minor}"
+      - "{minor}-ubuntu"
+      - "{minor}-ubuntu22"
+      - "{minor}-ubuntu22.04"
+    latest_tags:
+      - "latest"
+  - name: debian
+    dockerfile: Dockerfile-debian
+    base_image: debian:bookworm
+    tags:
+      - "{version}-debian"
+      - "{version}-bookworm"
+      - "{minor}-debian"
+      - "{minor}-bookworm"
+  - name: debian-slim
+    dockerfile: Dockerfile-debian-slim
+    base_image: debian:bookworm-slim
+    tags:
+      - "{version}-slim"
+      - "{version}-debian-slim"
+      - "{version}-bookworm-slim"
+      - "{minor}-slim"
+      - "{minor}-debian-slim"
+      - "{minor}-bookworm-slim"
+  - name: amazonlinux
+    dockerfile: Dockerfile-amazonlinux
+    base_image: amazonlinux:2023
+    tags:
+      - "{version}-amazonlinux"
+      - "{minor}-amazonlinux"
+# Releases to build, newest first. Keep only the latest patch of each major.minor.
+#
+# A version can optionally carry hotfixes:
+#   - version: "11.5.1"
+#     hotfixes:
+#       - path: "11-5-1-1-support-ios-27"
+#         originalFiles:
+#           - "idsvr/lib/identityserver.cat-11.5.1-7f29db724f_obf.jar"
+versions:
+  - version: "11.7.0"
+  - version: "11.6.5"
+  - version: "11.5.5"
+  - version: "11.4.7"
+  - version: "11.3.7"
+  - version: "11.2.8"
+  - version: "11.1.8"
+  - version: "11.0.10"
+  - version: "10.7.12"
+  - version: "10.6.10"
+  - version: "10.5.9"
+  - version: "10.4.11"
+  - version: "10.3.9"
+  - version: "10.2.10"
+  - version: "10.1.9"
+  - version: "10.0.11"

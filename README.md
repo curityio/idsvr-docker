@@ -5,23 +5,30 @@
 
 This repository contains Dockerfiles and other resources that can be used to create Docker images of the [Curity Identity Server](https://curity.io). 
 
-# Usage
+# How it works
 
-* Download the linux release from the [Curity Developer portal](https://developer.curity.io/downloads)
-* Extract the release in the `<VERSION>` directory of this project
-* Run the command `VERSION=X.X.X ./build-images.sh $VERSION`
+[versions.yaml](versions.yaml) is the single place that describes what is built:
 
-This will build the images using the Dockerfile(s) of the specific version locally.
+* `images` lists the Dockerfile, base image and tags of each distribution.
+* `versions` lists the releases that every image is built for, with any hotfixes to apply.
+
+The Dockerfiles are shared by all versions and take the version as the build argument `VERSION`.
+
+The scripts need `docker` (with buildx), `jq` and [`yq` v4](https://github.com/mikefarah/yq).
 
 # Adding a new version
 
-In order to add a new version, run the following `VERSION=X.X.X ./add-release.sh`
+Run `VERSION=X.X.X ./add-release.sh`, or edit the `versions` list in `versions.yaml` by hand.
+
+Only the latest patch of each minor version is kept, so adding `11.7.1` replaces `11.7.0`.
 
 # Image updates 
 
 Since the base OS of the images can regularly be patched, the script `update-multiplatform-images.sh` is run every day to make sure that the images contain the latest security fixes. 
 
-The script downloads the releases from Curity's release API, pulls the latest base OS images and rebuilds all the versions. If there is a change in the OS, the docker cache won't be used and the new images will be pushed to Curity's Azure Container Registry.
+The script compares the layers of each published image with its latest base OS image, using only metadata from the registries. If the base image has changed, it downloads the release from Curity's release API, rebuilds the image and pushes it to Curity's Azure Container Registry. Images that are already based on the latest base image are skipped.
+
+To rebuild images even if their base image has not changed, set `FORCE_UPDATE_VERSION` (a list of versions) or `FORCE_DISTRO` (e.g. `debian`).
   
 So, the tag of the form `<version>-<os>` always contains the latest built image.
 
@@ -30,8 +37,10 @@ Also, the tag `<minor>-<os>`, i.e `9.0-ubuntu` is updated with a new patch versi
 # Building a single image
 
 * Download the linux release from the [Curity Developer portal](https://developer.curity.io/downloads)
-* Extract the release in the `VERSION` directory of this project
-* Run the command `docker build -t <image_tag> -f <VERSION>/<DISTRO>/Dockerfile <VERSION>`  
+* Extract the release in the root of this project, in a directory named `idsvr-<VERSION>-<ARCH>`, where `<ARCH>` is `amd64` or `arm64` (for `rhel`, use `idsvr-<VERSION>`)
+* Run the command `docker build --build-arg VERSION=<VERSION> -t <image_tag> -f Dockerfile-<DISTRO> .`
+
+The `centos` and `rhel` Dockerfiles are not built by the scripts, but can be used this way.
 
 # Customizing the image
 
