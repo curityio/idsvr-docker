@@ -22,14 +22,18 @@ CURRENT=$(grep "^${MINOR//./\\.}\." <<<"$LISTED" || true)
 export CURRENT
 
 if [[ -n "$CURRENT" ]]; then
-  # Compare without the pre-release suffix, so that 12.0.0 can replace 12.0.0-preview
-  NEWEST=$(printf '%s\n' "${CURRENT%%-*}" "${VERSION%%-*}" | sort -V | tail -n 1)
-  if [[ "$NEWEST" != "${VERSION%%-*}" ]]; then
-    echo "versions.yaml already has the newer version $CURRENT" >&2
+  # A minor version has one entry, so a pre-release would remove the stable release and its tags would stop updating
+  if [[ "$VERSION" == *-* && "$CURRENT" != *-* ]]; then
+    echo "versions.yaml already has the stable release $CURRENT, not replacing it with the pre-release $VERSION" >&2
     exit 1
   fi
-  if [[ "$CURRENT" == "${VERSION%%-*}" ]]; then
-    echo "versions.yaml already has the stable release $CURRENT, not replacing it with the pre-release $VERSION" >&2
+  # A stable release is compared without the suffix of the current one, so that 12.0.0 can replace 12.0.0-preview.
+  # Two pre-releases are compared in full, so that 12.0.0-preview1 can't replace 12.0.0-preview2.
+  COMPARE_TO=$CURRENT
+  [[ "$VERSION" != *-* ]] && COMPARE_TO=${CURRENT%%-*}
+  NEWEST=$(printf '%s\n' "$COMPARE_TO" "$VERSION" | sort -V | tail -n 1)
+  if [[ "$NEWEST" != "$VERSION" ]]; then
+    echo "versions.yaml already has the newer version $CURRENT" >&2
     exit 1
   fi
   # Hotfixes belong to the patch that is replaced, so they are dropped with it
