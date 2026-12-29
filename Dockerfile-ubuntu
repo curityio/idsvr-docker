@@ -9,11 +9,19 @@
 # For further information, please contact Curity AB.
 #
 
-FROM ubuntu:22.04
-
-LABEL maintainer="Curity AB <info@curity.se>"
+FROM ubuntu:26.04 AS prep
 
 ARG TARGETARCH
+
+# Declared here so that the layers above are shared between versions
+ARG VERSION
+COPY idsvr-${VERSION}-${TARGETARCH}/idsvr /opt/idsvr
+COPY first-run /opt/idsvr/etc/first-run
+RUN chmod -R g=u /opt/idsvr
+
+FROM ubuntu:26.04
+
+LABEL maintainer="Curity AB <info@curity.se>"
 
 EXPOSE 8443
 EXPOSE 6749
@@ -24,9 +32,10 @@ RUN apt-get update && \
 	apt-get upgrade -y && \
 	apt-get install -y openssl && \
 	apt-get clean && \
-	rm -rf /var/lib/apt/lists/* 
+	rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --system --gid 10000 idsvr && useradd --system --no-create-home --uid 10001 --gid 10000 idsvr
+RUN groupadd --system --gid 10000 idsvr && \
+    useradd --system --no-create-home --uid 10001 --gid 0 --groups idsvr idsvr
 
 ENV IDSVR_HOME="/opt/idsvr"
 ENV JAVA_HOME="$IDSVR_HOME/lib/java/jre"
@@ -34,11 +43,8 @@ ENV PATH="$IDSVR_HOME/bin:$JAVA_HOME/bin:$PATH"
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0"
 WORKDIR $IDSVR_HOME
 
-# Declared here so that the layers above are shared between versions
-ARG VERSION
-COPY --chown=10001:10000 idsvr-${VERSION}-${TARGETARCH}/idsvr /opt/idsvr
-COPY --chown=10001:10000 first-run /opt/idsvr/etc/first-run
+COPY --from=prep --chown=10001:0 /opt/idsvr /opt/idsvr
 
-USER 10001:10000
+USER 10001:0
 
 CMD ["idsvr"]
